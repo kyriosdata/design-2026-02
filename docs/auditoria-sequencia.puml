@@ -1,0 +1,45 @@
+@startuml
+title Fluxo Assíncrono de Auditoria Integrado ao Gateway e Serviço de Documentos RNDS
+
+skinparam backgroundColor #FFFFFF
+autonumber
+
+actor "PEP Simulado" as PEP
+participant "Gateway de Integração" as Gateway
+participant "Serviço de Documentos RNDS" as RNDSDoc
+queue "Buffer Operacional\n(Coletor de Auditoria)" as Buffer
+participant "Coletor de Auditoria" as Collector
+database "Repositório de Auditoria" as Repo
+
+PEP -> Gateway : POST /rnds-documents (Bundle RAC + JWT + X-Correlation-ID)
+activate Gateway
+
+Gateway -> Gateway : Autentica cliente e valida política de acesso
+
+par Fluxo Síncrono de Negócio
+  Gateway -> RNDSDoc : Encaminha requisição autorizada
+  activate RNDSDoc
+  RNDSDoc -> RNDSDoc : Valida e publica documento na RNDS simulada
+  RNDSDoc --> Gateway : 201 Created (localId, rndsId)
+else Emissão Assíncrona de Auditoria (Gateway)
+  Gateway ->> Buffer : Enfileira AuditEvent (acesso autorizado + correlation_id)
+end
+
+Gateway --> PEP : 201 Created (resposta clínica sem bloqueio)
+deactivate Gateway
+
+RNDSDoc ->> Buffer : Enfileira AuditEvent (operação documental + hash SHA-256)
+deactivate RNDSDoc
+
+== Processamento Assíncrono da Trilha de Auditoria ==
+
+Buffer -> Collector : Consome eventos em lote
+activate Collector
+Collector -> Collector : Valida esquema FHIR AuditEvent e garante minimização (sem dado clínico)
+Collector -> Repo : Grava registro imutável (append-only) na partição semanal ativa
+activate Repo
+Repo --> Collector : Confirma persistência
+deactivate Repo
+deactivate Collector
+
+@enduml
