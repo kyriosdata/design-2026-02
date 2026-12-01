@@ -1,0 +1,35 @@
+@startuml
+title Arquitetura de Auditoria e Particionamento Semanal (Alinhada ao pratica.md)
+
+skinparam componentStyle rectangle
+skinparam backgroundColor #FFFFFF
+
+actor "Aplicação Clínica /\nPEP Simulado" as User
+
+package "Plataforma Estadual de Interoperabilidade" {
+  component "Gateway de Integração" as Gateway
+  component "Serviço de Documentos RNDS\n(e demais serviços clínicos)" as ClinicalSvc
+  component "Coletor de Auditoria\n(Recepção, Minimização e Buffer)" as AuditCollector
+  component "Job de Governança\n(Rotina Semanal)" as PurgeJob
+}
+
+database "Servidor FHIR R4\n(Dados Clínicos - 20 anos)" as FHIR
+
+database "Repositório de Auditoria\n(Armazenamento Append-Only / Merkle Tree)" as AuditRepo {
+  folder "Partição Semana Atual\n(audit_2026_W48 - Ativa)" as WeekActive
+  folder "Partições Anteriores\n(audit_2026_W47... - Somente Leitura)" as WeekClosed
+  folder "Partição Expirada\n(Prazo atingido)" as WeekExpired
+}
+
+User --> Gateway : 1. Requisição + JWT
+Gateway --> ClinicalSvc : 2. Encaminha chamada autorizada
+ClinicalSvc --> FHIR : 3. Lê / Grava dado clínico
+
+Gateway ..> AuditCollector : AuditEvent minimizado\n(Autenticação / Decisão de Acesso)
+ClinicalSvc ..> AuditCollector : AuditEvent minimizado\n(Leitura / Escrita / Propósito)
+AuditCollector --> WeekActive : 4. Persiste append-only\n(Metadados + Hash, sem dado clínico)
+
+PurgeJob --> WeekExpired : [Semanal] Descarta bloco\n(Drop Bucket - LGPD)
+PurgeJob --> WeekActive : [Semanal] Grava AuditEvent (action: E)\ncomprovando o expurgo
+
+@enduml
