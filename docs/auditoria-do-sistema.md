@@ -93,8 +93,15 @@ Como o **`Repositório de Auditoria`** opera em modo *append-only* com encadeame
 * **Decisão:** Utilizar envio assíncrono via fila/buffer operacional no **`Coletor de Auditoria`** para operações padrão de leitura e escrita, mantendo confirmação síncrona apenas para alterações críticas de políticas de segurança.
 * **Consequências:** Baixo acoplamento temporal entre serviços clínicos e auditoria, exigindo mecanismo de retentativa e entrega garantida (*at-least-once*) no buffer do coletor.
 
-### Pendências para Decisão Conjunta da Equipe (Seção 27.2 do `pratica.md`)
-Em alinhamento com as diretrizes de governança do projeto, permanecem pendentes de deliberação conjunta:
-1. **Tecnologia concreta de persistência e mensageria:** Definição final da stack de filas (ex.: RabbitMQ/Kafka) e confirmação da tecnologia do `Repositório de Auditoria` (ex.: `immudb` ou equivalente) no ambiente da equipe.
-2. **Prazo administrativo de retenção:** Definição pela equipe se o expurgo semanal seguirá o mínimo legal de 6 meses (Marco Civil) ou janela administrativa estendida (ex.: 12 a 24 meses).
-3. **Contrato interno padronizado do evento:** Alinhamento final do esquema JSON/FHIR `AuditEvent` e cabeçalhos de correlação (`X-Correlation-ID` / `traceparent`) com os responsáveis pelo `Gateway de Integração`, `Serviço de Documentos RNDS` e `Coletor de Telemetria`.
+### ADR-AUD-03: Stack de Mensageria, Persistência e Contrato Padronizado de Eventos
+* **Contexto:** Para garantir interoperabilidade interna entre os contêineres da plataforma (`Gateway de Integração`, `Serviço de Documentos RNDS`, `Coletor de Auditoria` e `Coletor de Telemetria`), é necessário fixar a tecnologia de transporte assíncrono, o motor de armazenamento imutável e o formato canônico das mensagens.
+* **Decisão:**
+  * **Persistência:** Adotar **`immudb`** como motor do `Repositório de Auditoria`, explorando sua estrutura nativa *append-only* baseada em *Merkle tree* e suporte a isolamento por bancos/partições semanais.
+  * **Transporte Assíncrono:** Adotar **RabbitMQ** (com filas duráveis e confirmação explícita de consumo — *manual ACK*) como *buffer* operacional do `Coletor de Auditoria`.
+  * **Contrato e Correlação:** Padronizar o payload de entrada no formato **JSON compatível com o recurso HL7 FHIR R4 `AuditEvent`** (Seção 6.4), exigindo a propagação obrigatória dos cabeçalhos **`X-Correlation-ID`** e **`traceparent`** (W3C Trace Context) em todas as chamadas internas.
+* **Consequências:** Elimina ambiguidades de integração entre serviços, permite correlacionar trilhas de auditoria legal com traces técnicos de observabilidade e viabiliza a implementação imediata de provas de conceito sem dependência de escolhas tecnológicas em aberto.
+
+### ADR-AUD-04: Política de Retenção e Ciclo de Vida Semanal (*Drop Bucket*)
+* **Contexto:** O Marco Civil da Internet (Lei nº 12.965/2014) exige guarda mínima de 6 meses para registros de acesso a aplicações, enquanto a LGPD impõe a eliminação de dados pessoais após o término da finalidade de tratamento, vedando retenção indefinida sem justificativa.
+* **Decisão:** Estabelecer o prazo padrão de retenção de **12 meses (52 semanas)** para as trilhas de auditoria operacional e de acesso no `Repositório de Auditoria`, com janela administrativa estendida de **24 meses (104 semanas)** exclusivamente para eventos críticos de segurança e alteração de políticas (`action: C/U/D` em configurações). O expurgo ocorre automaticamente toda semana por meio de descarte físico de partição vencida (*Drop Bucket*).
+* **Consequências:** Atende com folga ao piso legal de 6 meses do Marco Civil, cobre um ciclo anual completo de auditoria institucional sem violar o princípio de limitação do armazenamento da LGPD e mantém o custo de armazenamento previsível e limitado.
